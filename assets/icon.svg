@@ -1,0 +1,39 @@
+<svg viewBox="0 0 640 480" xmlns="http://www.w3.org/2000/svg">
+  <!-- Body -->
+  <ellipse cx="320" cy="280" rx="80" ry="100" fill="#1a1a1a"/>
+  
+  <!-- Yellow stripes -->
+  <ellipse cx="320" cy="240" rx="75" ry="25" fill="#ffc107"/>
+  <ellipse cx="320" cy="280" rx="75" ry="25" fill="#ffc107"/>
+  <ellipse cx="320" cy="320" rx="75" ry="25" fill="#ffc107"/>
+  
+  <!-- Head -->
+  <circle cx="320" cy="140" r="50" fill="#1a1a1a"/>
+  
+  <!-- Eyes -->
+  <circle cx="305" cy="130" r="8" fill="white"/>
+  <circle cx="335" cy="130" r="8" fill="white"/>
+  <circle cx="305" cy="130" r="5" fill="#1a1a1a"/>
+  <circle cx="335" cy="130" r="5" fill="#1a1a1a"/>
+  
+  <!-- Antennae -->
+  <path d="M 310 100 Q 290 60 280 40" stroke="#1a1a1a" stroke-width="12" fill="none" stroke-linecap="round"/>
+  <path d="M 330 100 Q 350 60 360 40" stroke="#1a1a1a" stroke-width="12" fill="none" stroke-linecap="round"/>
+  
+  <!-- Left wing -->
+  <ellipse cx="200" cy="240" rx="80" ry="120" fill="white" opacity="0.9" transform="rotate(-40 200 240)"/>
+  <ellipse cx="200" cy="240" rx="75" ry="115" fill="white" opacity="0.85" transform="rotate(-40 200 240)"/>
+  
+  <!-- Right wing -->
+  <ellipse cx="440" cy="240" rx="80" ry="120" fill="white" opacity="0.9" transform="rotate(40 440 240)"/>
+  <ellipse cx="440" cy="240" rx="75" ry="115" fill="white" opacity="0.85" transform="rotate(40 440 240)"/>
+  
+  <!-- Wing outlines -->
+  <path d="M 150 200 Q 100 240 120 340 Q 160 280 200 260" stroke="#1a1a1a" stroke-width="8" fill="none"/>
+  <path d="M 490 200 Q 540 240 520 340 Q 480 280 440 260" stroke="#1a1a1a" stroke-width="8" fill="none"/>
+  
+  <!-- Legs -->
+  <line x1="290" y1="370" x2="270" y2="420" stroke="#1a1a1a" stroke-width="10" stroke-linecap="round"/>
+  <line x1="320" y1="375" x2="320" y2="430" stroke="#1a1a1a" stroke-width="10" stroke-linecap="round"/>
+  <line x1="350" y1="370" x2="370" y2="420" stroke="#1a1a1a" stroke-width="10" stroke-linecap="round"/>
+</svg>

@@ -1,20 +1,1683 @@
-import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Dimensions,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native'
+
+type Page = 'dashboard' | 'add' | 'recurring' | 'simulator' | 'calendar'
+type TransactionType = 'income' | 'expense' | 'investment'
+
+type Transaction = {
+  id: string
+  title: string
+  amount: number
+  type: TransactionType
+  category: string
+  date: string
+}
+
+type RecurringExpense = {
+  id: string
+  title: string
+  amount: number
+  category: string
+  period: string
+  active: boolean
+}
+
+type Simulation = {
+  months: number
+  monthlyContribution: number
+  rate: number
+  startingBalance: number
+}
+
+const initialTransactions: Transaction[] = [
+  { id: 't1', title: 'Salário', amount: 5200, type: 'income', category: 'Receita', date: '2026-07-01' },
+  { id: 't2', title: 'Mercado da vila', amount: 380, type: 'expense', category: 'Alimentação', date: '2026-07-03' },
+  { id: 't3', title: 'Aporte mensal', amount: 700, type: 'investment', category: 'Investimento', date: '2026-07-05' },
+]
+
+const initialRecurring: RecurringExpense[] = [
+  { id: 'r1', title: 'Aluguel da cabana', amount: 1200, category: 'Casa', period: 'Mensal', active: true },
+  { id: 'r2', title: 'Conta de luz', amount: 220, category: 'Serviços', period: 'Mensal', active: true },
+  { id: 'r3', title: 'Assinatura mensal', amount: 65, category: 'Assinatura', period: 'Mensal', active: false },
+]
+
+const initialSimulation: Simulation = {
+  months: 12,
+  monthlyContribution: 500,
+  rate: 5,
+  startingBalance: 3000,
+}
+
+const formatCurrency = (value: number) =>
+  value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+function getExpenseTone(category: string) {
+  switch (category) {
+    case 'Despesas fixas':
+      return { background: '#FEF3C7', border: '#F59E0B', text: '#92400E' }
+    case 'Extras':
+      return { background: '#FEE2E2', border: '#EF4444', text: '#991B1B' }
+    case 'Alimentação':
+      return { background: '#DCFCE7', border: '#22C55E', text: '#166534' }
+    default:
+      return { background: '#F5E8FF', border: '#A855F7', text: '#6B21A8' }
+  }
+}
 
 export default function App() {
+  const [page, setPage] = useState<Page>('dashboard')
+  const [transactions, setTransactions] = useState<Transaction[]>(initialTransactions)
+  const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>(initialRecurring)
+  const [transactionMode, setTransactionMode] = useState<TransactionType>('income')
+  const [title, setTitle] = useState('')
+  const [amount, setAmount] = useState('')
+  const [category, setCategory] = useState('')
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [expenseType, setExpenseType] = useState<'Despesas fixas' | 'Extras' | 'Alimentação'>('Despesas fixas')
+  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7))
+  const [selectedOverviewDetail, setSelectedOverviewDetail] = useState<'income' | 'expense' | 'investment' | 'recurring' | 'net' | 'available' | 'balance' | null>('expense')
+  const [simulation, setSimulation] = useState<Simulation>(initialSimulation)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+
+  useEffect(() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('beeFinanceData') : null
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (parsed.transactions) setTransactions(parsed.transactions)
+        if (parsed.recurringExpenses) setRecurringExpenses(parsed.recurringExpenses)
+        if (parsed.simulation) setSimulation(parsed.simulation)
+      }
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('beeFinanceData', JSON.stringify({ transactions, recurringExpenses, simulation }))
+      }
+    } catch {
+      // ignore
+    }
+  }, [transactions, recurringExpenses, simulation])
+
+  const availableMonths = useMemo(() => {
+    const months = new Set<string>([selectedMonth])
+    transactions.forEach((item) => {
+      if (item.date) months.add(item.date.slice(0, 7))
+    })
+    return Array.from(months).sort().reverse()
+  }, [transactions, selectedMonth])
+
+  const monthlyTotals = useMemo(() => {
+    const monthTransactions = transactions.filter((item) => item.date.startsWith(selectedMonth))
+    const income = monthTransactions.filter((item) => item.type === 'income').reduce((sum, item) => sum + item.amount, 0)
+    const expense = monthTransactions.filter((item) => item.type === 'expense').reduce((sum, item) => sum + item.amount, 0)
+    const investment = monthTransactions.filter((item) => item.type === 'investment').reduce((sum, item) => sum + item.amount, 0)
+    const recurring = recurringExpenses.filter((item) => item.active).reduce((sum, item) => sum + item.amount, 0)
+    return {
+      income,
+      expense,
+      investment,
+      recurring,
+      balance: income - expense - investment,
+      net: income - expense,
+      available: income - expense - recurring,
+    }
+  }, [transactions, recurringExpenses, selectedMonth])
+
+  const simulationResult = useMemo(() => {
+    const monthlyRate = simulation.rate / 100 / 12
+    let total = simulation.startingBalance
+    for (let i = 0; i < simulation.months; i += 1) {
+      total = total * (1 + monthlyRate) + simulation.monthlyContribution
+    }
+    return total
+  }, [simulation])
+
+  const addTransaction = () => {
+    const value = Number(amount.replace(',', '.'))
+    const transactionCategory = transactionMode === 'expense' ? expenseType : category.trim()
+    if (!title.trim() || !value || !transactionCategory) return
+
+    const transaction: Transaction = {
+      id: `${Date.now()}`,
+      title: title.trim(),
+      amount: value,
+      type: transactionMode,
+      category: transactionCategory,
+      date: date || new Date().toISOString().slice(0, 10),
+    }
+
+    setTransactions((current) => [transaction, ...current])
+    setTitle('')
+    setAmount('')
+    setCategory('')
+  }
+
+  const deleteTransaction = (id: string) => {
+    setTransactions((current) => current.filter((item) => item.id !== id))
+  }
+
+  const deleteRecurringExpense = (id: string) => {
+    setRecurringExpenses((current) => current.filter((item) => item.id !== id))
+  }
+
+  const editTransaction = (id: string, updates: Partial<Transaction>) => {
+    setTransactions((current) => current.map((t) => (t.id === id ? { ...t, ...updates } : t)))
+  }
+
+  const screenWidth = Dimensions.get('window').width
+  const isWide = screenWidth >= 760
+
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
+    <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <StatusBar style="dark" />
+
+      <FlowerDecor />
+      <View style={styles.heroHeader}>
+        <View style={styles.heroBrand}>
+          <Image source={require('./assets/icon.svg')} style={styles.heroLogo} resizeMode="contain" />
+          <View style={styles.heroTextWrap}>
+            <Text style={styles.heroTitle}>Bee Finance</Text>
+            <Text style={styles.heroSubtitle}>Seu jardim financeiro</Text>
+          </View>
+          <Pressable style={styles.menuButton} onPress={() => setSidebarOpen(true)}>
+            <Text style={styles.menuButtonText}>☰</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {sidebarOpen && (
+        <View style={styles.sidebarOverlay}>
+          <Pressable style={styles.sidebarBackdrop} onPress={() => setSidebarOpen(false)} />
+          <View style={styles.sidebarPanel}>
+            <Text style={styles.sidebarTitle}>Navegar</Text>
+            {(['dashboard', 'recurring', 'simulator', 'calendar'] as Page[]).map((pageKey) => (
+              <Pressable
+                key={pageKey}
+                style={[styles.sidebarItem, page === pageKey && styles.sidebarItemActive]}
+                onPress={() => {
+                  setPage(pageKey)
+                  setSidebarOpen(false)
+                }}
+              >
+                <Text style={[styles.sidebarItemText, page === pageKey && styles.sidebarItemTextActive]}>{pageLabel(pageKey)}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
+
+      <ScrollView contentContainerStyle={styles.content}>
+        {page === 'dashboard' && (
+          <DashboardPage
+            totals={monthlyTotals}
+            transactions={transactions}
+            recurring={recurringExpenses}
+            selectedMonth={selectedMonth}
+            onMonthChange={setSelectedMonth}
+            availableMonths={availableMonths}
+            selectedDetail={selectedOverviewDetail}
+            onSelectDetail={setSelectedOverviewDetail}
+            onDeleteTransaction={deleteTransaction}
+            onDeleteRecurringExpense={deleteRecurringExpense}
+            onEditTransaction={editTransaction}
+          />
+        )}
+        {page === 'add' && (
+          <AddPage
+            transactionMode={transactionMode}
+            setTransactionMode={setTransactionMode}
+            title={title}
+            amount={amount}
+            category={category}
+            date={date}
+            expenseType={expenseType}
+            onTitleChange={setTitle}
+            onAmountChange={setAmount}
+            onCategoryChange={setCategory}
+            onDateChange={setDate}
+            onExpenseTypeChange={setExpenseType}
+            addTransaction={addTransaction}
+            isWide={isWide}
+          />
+        )}
+        {page === 'recurring' && (
+          <RecurringPage recurring={recurringExpenses} setRecurring={setRecurringExpenses} />
+        )}
+        {page === 'simulator' && (
+          <SimulatorPage simulation={simulation} setSimulation={setSimulation} futureValue={simulationResult} />
+        )}
+        {page === 'calendar' && (
+          <CalendarPage
+            transactions={transactions}
+            recurring={recurringExpenses}
+            onDeleteExpense={(id) => setTransactions((current) => current.filter((item) => item.id !== id))}
+          />
+        )}
+      </ScrollView>
+
+      <Pressable style={styles.fab} onPress={() => { setPage('add'); setSidebarOpen(false) }}>
+        <Text style={styles.fabText}>＋</Text>
+      </Pressable>
+    </KeyboardAvoidingView>
+  )
+}
+
+function pageLabel(page: Page) {
+  switch (page) {
+    case 'dashboard':
+      return 'Jardim'
+    case 'add':
+      return 'Adicionar'
+    case 'recurring':
+      return 'Mensais'
+    case 'simulator':
+      return 'Simular'
+    case 'calendar':
+      return 'Calendário'
+  }
+}
+
+function DashboardPage({
+  totals,
+  transactions,
+  recurring,
+  selectedMonth,
+  onMonthChange,
+  availableMonths,
+  selectedDetail,
+  onSelectDetail,
+  onDeleteTransaction,
+  onDeleteRecurringExpense,
+  onEditTransaction,
+}: {
+  totals: {
+    income: number
+    expense: number
+    investment: number
+    recurring: number
+    balance: number
+    net: number
+    available: number
+  }
+  transactions: Transaction[]
+  recurring: RecurringExpense[]
+  selectedMonth: string
+  onMonthChange: (value: string) => void
+  availableMonths: string[]
+  selectedDetail: 'income' | 'expense' | 'investment' | 'recurring' | 'net' | 'available' | 'balance' | null
+  onSelectDetail: (value: 'income' | 'expense' | 'investment' | 'recurring' | 'net' | 'available' | 'balance' | null) => void
+  onDeleteTransaction: (id: string) => void
+  onDeleteRecurringExpense: (id: string) => void
+  onEditTransaction?: (id: string, updates: Partial<Transaction>) => void
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftTitle, setDraftTitle] = useState('')
+  const [draftAmount, setDraftAmount] = useState('')
+  const [draftCategory, setDraftCategory] = useState('')
+  const [draftDate, setDraftDate] = useState('')
+  const monthTransactions = transactions.filter((item) => item.date.startsWith(selectedMonth))
+
+  const detailEntries = (() => {
+    switch (selectedDetail) {
+      case 'income':
+        return monthTransactions.filter((item) => item.type === 'income').map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'transaction' as const }))
+      case 'expense':
+        return monthTransactions.filter((item) => item.type === 'expense').map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'transaction' as const }))
+      case 'investment':
+        return monthTransactions.filter((item) => item.type === 'investment').map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'transaction' as const }))
+      case 'recurring':
+        return recurring.filter((item) => item.active).map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'recurring' as const }))
+      case 'net':
+        return monthTransactions.filter((item) => item.type === 'income' || item.type === 'expense').map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'transaction' as const }))
+      case 'available':
+        return [
+          ...monthTransactions.filter((item) => item.type === 'expense').map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'transaction' as const })),
+          ...recurring.filter((item) => item.active).map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'recurring' as const })),
+        ]
+      case 'balance':
+        return monthTransactions.filter((item) => item.type === 'income' || item.type === 'investment' || item.type === 'expense').map((item) => ({ id: item.id, title: item.title, note: item.category, amount: item.amount, kind: 'transaction' as const }))
+      default:
+        return []
+    }
+  })()
+
+  const detailTitle = {
+    income: 'Receitas do mês',
+    expense: 'Despesas do mês',
+    investment: 'Investimentos do mês',
+    recurring: 'Despesas fixas ativas',
+    net: 'Movimentos líquidos',
+    available: 'Disponível para o mês',
+    balance: 'Resumo do saldo',
+  }[selectedDetail || 'expense']
+
+  return (
+    <View>
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Visão geral</Text>
+        <Text style={styles.sectionText}>Toque em um card para ver exatamente de onde veio o valor do mês.</Text>
+      </View>
+
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Período</Text>
+        <View style={styles.monthChipRow}>
+          {availableMonths.map((month) => (
+            <Pressable key={month} style={[styles.monthChip, selectedMonth === month && styles.monthChipSelected]} onPress={() => onMonthChange(month)}>
+              <Text style={[styles.monthChipText, selectedMonth === month && styles.monthChipTextSelected]}>{month}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.gridRow}>
+        <MetricCard label="Receitas" value={formatCurrency(totals.income)} accent="#3B82F6" active={selectedDetail === 'income'} onPress={() => onSelectDetail(selectedDetail === 'income' ? null : 'income')} />
+        <MetricCard label="Despesas" value={formatCurrency(totals.expense)} accent="#EF4444" active={selectedDetail === 'expense'} onPress={() => onSelectDetail(selectedDetail === 'expense' ? null : 'expense')} />
+      </View>
+      <View style={styles.gridRow}>
+        <MetricCard label="Saldo líquido" value={formatCurrency(totals.net)} accent="#10B981" active={selectedDetail === 'net'} onPress={() => onSelectDetail(selectedDetail === 'net' ? null : 'net')} />
+        <MetricCard label="Fixas" value={formatCurrency(totals.recurring)} accent="#F59E0B" active={selectedDetail === 'recurring'} onPress={() => onSelectDetail(selectedDetail === 'recurring' ? null : 'recurring')} />
+      </View>
+      <View style={styles.gridRow}>
+        <MetricCard label="Disponível" value={formatCurrency(totals.available)} accent="#8B5CF6" active={selectedDetail === 'available'} onPress={() => onSelectDetail(selectedDetail === 'available' ? null : 'available')} />
+        <MetricCard label="Investido" value={formatCurrency(totals.investment)} accent="#0F766E" active={selectedDetail === 'investment'} onPress={() => onSelectDetail(selectedDetail === 'investment' ? null : 'investment')} />
+      </View>
+
+      {selectedDetail && (
+        <View style={styles.detailPanel}>
+          <Text style={styles.sectionTitle}>{detailTitle}</Text>
+          {detailEntries.length === 0 ? (
+            <Text style={styles.emptyState}>Nenhum registro para este período.</Text>
+          ) : detailEntries.map((item) => (
+            <View key={item.id} style={styles.detailListItem}>
+              {editingId === item.id ? (
+                <View style={styles.editCard}>
+                  <TextInput style={styles.editInput} value={draftTitle} onChangeText={setDraftTitle} placeholder="Título" placeholderTextColor="#B3A58C" />
+                  <TextInput style={styles.editInput} value={draftAmount} onChangeText={setDraftAmount} placeholder="Valor" keyboardType="numeric" placeholderTextColor="#B3A58C" />
+                  <TextInput style={styles.editInput} value={draftCategory} onChangeText={setDraftCategory} placeholder="Categoria" placeholderTextColor="#B3A58C" />
+                  <TextInput style={styles.editInput} value={draftDate} onChangeText={setDraftDate} placeholder="YYYY-MM-DD" placeholderTextColor="#B3A58C" />
+                  <View style={styles.editActions}>
+                    <Pressable style={[styles.smallButton, styles.saveButton]} onPress={() => {
+                      const value = Number(draftAmount.replace(',', '.'))
+                      if (!draftTitle.trim() || !Number.isFinite(value)) return
+                      onEditTransaction && onEditTransaction(item.id, { title: draftTitle.trim(), amount: value, category: draftCategory.trim() || item.note, date: draftDate || undefined })
+                      setEditingId(null)
+                    }}>
+                      <Text style={styles.saveButtonText}>Salvar</Text>
+                    </Pressable>
+                    <Pressable style={[styles.smallButton, styles.cancelButton]} onPress={() => setEditingId(null)}>
+                      <Text style={styles.cancelButtonText}>Cancelar</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.transactionTitle}>{item.title}</Text>
+                    <Text style={styles.transactionCategory}>{item.note}</Text>
+                  </View>
+                  <View style={styles.detailActions}>
+                    <Text style={styles.transactionAmount}>{formatCurrency(item.amount)}</Text>
+                    {item.kind === 'transaction' && (
+                      <Pressable style={styles.editButton} onPress={() => {
+                        const tx = transactions.find((t) => t.id === item.id)
+                        setEditingId(item.id)
+                        setDraftTitle(tx ? tx.title : item.title)
+                        setDraftAmount(tx ? String(tx.amount) : String(item.amount))
+                        setDraftCategory(tx ? tx.category : item.note)
+                        setDraftDate(tx ? tx.date : '')
+                      }}>
+                        <Text style={styles.editButtonText}>Editar</Text>
+                      </Pressable>
+                    )}
+                    <Pressable style={styles.deletePill} onPress={() => item.kind === 'recurring' ? onDeleteRecurringExpense(item.id) : onDeleteTransaction(item.id)}>
+                      <Text style={styles.deletePillText}>Excluir</Text>
+                    </Pressable>
+                  </View>
+                </>
+              )}
+            </View>
+          ))}
+        </View>
+      )}
+
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Movimentos recentes</Text>
+      </View>
+      {monthTransactions.slice(0, 4).map((item) => (
+        <TransactionCard key={item.id} transaction={item} />
+      ))}
     </View>
-  );
+  )
+}
+
+function AddPage({
+  transactionMode,
+  setTransactionMode,
+  title,
+  amount,
+  category,
+  date,
+  expenseType,
+  onTitleChange,
+  onAmountChange,
+  onCategoryChange,
+  onDateChange,
+  onExpenseTypeChange,
+  addTransaction,
+  isWide,
+}: {
+  transactionMode: TransactionType
+  setTransactionMode: (mode: TransactionType) => void
+  title: string
+  amount: string
+  category: string
+  date: string
+  expenseType: 'Despesas fixas' | 'Extras' | 'Alimentação'
+  onTitleChange: (value: string) => void
+  onAmountChange: (value: string) => void
+  onCategoryChange: (value: string) => void
+  onDateChange: (value: string) => void
+  onExpenseTypeChange: (value: 'Despesas fixas' | 'Extras' | 'Alimentação') => void
+  addTransaction: () => void
+  isWide: boolean
+}) {
+  return (
+    <View>
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Adicionar movimento</Text>
+        <Text style={styles.sectionText}>Registre sua receita, dívida ou investimento do mês.</Text>
+      </View>
+
+      <View style={[styles.transactionTypeRow, isWide && styles.transactionTypeRowLarge]}>
+        <TypeButton selected={transactionMode === 'income'} label="Receita" onPress={() => setTransactionMode('income')} color="#A7D8A0" />
+        <TypeButton selected={transactionMode === 'expense'} label="Despesa" onPress={() => setTransactionMode('expense')} color="#F4CDE8" />
+        <TypeButton selected={transactionMode === 'investment'} label="Investimento" onPress={() => setTransactionMode('investment')} color="#D8C7EE" />
+      </View>
+
+      <View style={[styles.formRow, isWide && styles.formRowLarge]}>
+        <Input label="Título" value={title} onChangeText={onTitleChange} placeholder="Ex: Venda de geleia" />
+        <Input label="Valor" value={amount} onChangeText={onAmountChange} placeholder="0,00" keyboardType="numeric" />
+        <DateInput label="Dia do gasto" value={date} onChangeText={onDateChange} />
+      </View>
+
+      {transactionMode === 'expense' ? (
+        <View style={styles.expenseTypeRow}>
+          {(['Despesas fixas', 'Extras', 'Alimentação'] as const).map((option) => (
+            <ExpenseTypeButton
+              key={option}
+              label={option}
+              selected={expenseType === option}
+              onPress={() => onExpenseTypeChange(option)}
+            />
+          ))}
+        </View>
+      ) : (
+        <Input label="Categoria" value={category} onChangeText={onCategoryChange} placeholder="Ex: Receitas" />
+      )}
+
+      <Pressable style={styles.ctaButton} onPress={addTransaction}>
+        <Text style={styles.ctaText}>Registrar</Text>
+      </Pressable>
+    </View>
+  )
+}
+
+function RecurringPage({
+  recurring,
+  setRecurring,
+}: {
+  recurring: RecurringExpense[]
+  setRecurring: (updater: (current: RecurringExpense[]) => RecurringExpense[]) => void
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftTitle, setDraftTitle] = useState('')
+  const [draftAmount, setDraftAmount] = useState('')
+  const [draftCategory, setDraftCategory] = useState('')
+  const [draftPeriod, setDraftPeriod] = useState('')
+  const [newTitle, setNewTitle] = useState('')
+  const [newAmount, setNewAmount] = useState('')
+  const [newCategory, setNewCategory] = useState('')
+  const [newPeriod, setNewPeriod] = useState('Mensal')
+
+  const toggleExpense = (id: string) => {
+    setRecurring((list) => list.map((item) => (item.id === id ? { ...item, active: !item.active } : item)))
+  }
+
+  const startEdit = (item: RecurringExpense) => {
+    setEditingId(item.id)
+    setDraftTitle(item.title)
+    setDraftAmount(String(item.amount))
+    setDraftCategory(item.category)
+    setDraftPeriod(item.period)
+  }
+
+  const cancelEdit = () => {
+    setEditingId(null)
+  }
+
+  const saveEdit = (id: string) => {
+    const value = Number(draftAmount.replace(',', '.'))
+    if (!draftTitle.trim() || !Number.isFinite(value)) return
+
+    setRecurring((list) =>
+      list.map((item) =>
+        item.id === id
+          ? { ...item, title: draftTitle.trim(), amount: value, category: draftCategory.trim() || item.category, period: draftPeriod.trim() || item.period }
+          : item
+      )
+    )
+    setEditingId(null)
+  }
+
+  const addRecurringExpense = () => {
+    const value = Number(newAmount.replace(',', '.'))
+    if (!newTitle.trim() || !Number.isFinite(value)) return
+
+    const item: RecurringExpense = {
+      id: `${Date.now()}`,
+      title: newTitle.trim(),
+      amount: value,
+      category: newCategory.trim() || 'Geral',
+      period: newPeriod.trim() || 'Mensal',
+      active: true,
+    }
+
+    setRecurring((list) => [item, ...list])
+    setNewTitle('')
+    setNewAmount('')
+    setNewCategory('')
+    setNewPeriod('Mensal')
+  }
+
+  return (
+    <View>
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Despesas mensais</Text>
+        <Text style={styles.sectionText}>Adicione, ative, pause ou edite itens fixos para saber exatamente quanto o mês consome.</Text>
+      </View>
+
+      <View style={styles.addCard}>
+        <Text style={styles.sectionTitle}>Adicionar item</Text>
+        <TextInput
+          style={styles.editInput}
+          value={newTitle}
+          onChangeText={setNewTitle}
+          placeholder="Nome da despesa"
+          placeholderTextColor="#B3A58C"
+        />
+        <TextInput
+          style={styles.editInput}
+          value={newAmount}
+          onChangeText={setNewAmount}
+          placeholder="Valor"
+          keyboardType="numeric"
+          placeholderTextColor="#B3A58C"
+        />
+        <TextInput
+          style={styles.editInput}
+          value={newCategory}
+          onChangeText={setNewCategory}
+          placeholder="Categoria"
+          placeholderTextColor="#B3A58C"
+        />
+        <TextInput
+          style={styles.editInput}
+          value={newPeriod}
+          onChangeText={setNewPeriod}
+          placeholder="Período"
+          placeholderTextColor="#B3A58C"
+        />
+        <Pressable style={styles.addButton} onPress={addRecurringExpense}>
+          <Text style={styles.addButtonText}>Adicionar</Text>
+        </Pressable>
+      </View>
+
+      {recurring.map((item) => (
+        <View key={item.id} style={styles.toggleRow}>
+          {editingId === item.id ? (
+            <View style={styles.editCard}>
+              <TextInput
+                style={styles.editInput}
+                value={draftTitle}
+                onChangeText={setDraftTitle}
+                placeholder="Nome da despesa"
+                placeholderTextColor="#B3A58C"
+              />
+              <TextInput
+                style={styles.editInput}
+                value={draftAmount}
+                onChangeText={setDraftAmount}
+                placeholder="Valor"
+                keyboardType="numeric"
+                placeholderTextColor="#B3A58C"
+              />
+              <TextInput
+                style={styles.editInput}
+                value={draftCategory}
+                onChangeText={setDraftCategory}
+                placeholder="Categoria"
+                placeholderTextColor="#B3A58C"
+              />
+              <TextInput
+                style={styles.editInput}
+                value={draftPeriod}
+                onChangeText={setDraftPeriod}
+                placeholder="Período"
+                placeholderTextColor="#B3A58C"
+              />
+              <View style={styles.editActions}>
+                <Pressable style={[styles.smallButton, styles.saveButton]} onPress={() => saveEdit(item.id)}>
+                  <Text style={styles.saveButtonText}>Salvar</Text>
+                </Pressable>
+                <Pressable style={[styles.smallButton, styles.cancelButton]} onPress={cancelEdit}>
+                  <Text style={styles.cancelButtonText}>Cancelar</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <>
+              <View style={styles.recurringInfo}>
+                <Text style={styles.transactionTitle}>{item.title}</Text>
+                <Text style={styles.transactionCategory}>{item.category} · {item.period}</Text>
+                <Text style={styles.transactionAmount}>{formatCurrency(item.amount)}</Text>
+              </View>
+              <View style={styles.actionGroup}>
+                <Pressable style={styles.editButton} onPress={() => startEdit(item)}>
+                  <Text style={styles.editButtonText}>Editar</Text>
+                </Pressable>
+                <Pressable style={styles.deleteButton} onPress={() => setRecurring((list) => list.filter((entry) => entry.id !== item.id))}>
+                  <Text style={styles.deleteButtonText}>Excluir</Text>
+                </Pressable>
+                <Pressable style={[styles.toggleButton, item.active ? styles.toggleActive : styles.toggleInactive]} onPress={() => toggleExpense(item.id)}>
+                  <Text style={styles.toggleText}>{item.active ? 'Ativo' : 'Pausado'}</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
+        </View>
+      ))}
+    </View>
+  )
+}
+
+function SimulatorPage({
+  simulation,
+  setSimulation,
+  futureValue,
+}: {
+  simulation: Simulation
+  setSimulation: (updater: (current: Simulation) => Simulation) => void
+  futureValue: number
+}) {
+  return (
+    <View>
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Simulação de investimento</Text>
+        <Text style={styles.sectionText}>Veja quanto sua poupança pode florescer com aportes mensais e juros.</Text>
+      </View>
+      <Input label="Saldo inicial" value={String(simulation.startingBalance)} onChangeText={(value) => setSimulation((prev) => ({ ...prev, startingBalance: Number(value.replace(',', '.')) || 0 }))} placeholder="3000" keyboardType="numeric" />
+      <Input label="Aporte mensal" value={String(simulation.monthlyContribution)} onChangeText={(value) => setSimulation((prev) => ({ ...prev, monthlyContribution: Number(value.replace(',', '.')) || 0 }))} placeholder="500" keyboardType="numeric" />
+      <Input label="Taxa anual (%)" value={String(simulation.rate)} onChangeText={(value) => setSimulation((prev) => ({ ...prev, rate: Number(value.replace(',', '.')) || 0 }))} placeholder="5" keyboardType="numeric" />
+      <Input label="Meses" value={String(simulation.months)} onChangeText={(value) => setSimulation((prev) => ({ ...prev, months: Number(value) || 0 }))} placeholder="12" keyboardType="numeric" />
+
+      <View style={styles.simulationCard}>
+        <Text style={styles.simulationLabel}>Valor projetado</Text>
+        <Text style={styles.simulationValue}>{formatCurrency(futureValue)}</Text>
+        <Text style={styles.simulationNote}>O jardim financeiro que você está cultivando para o futuro.</Text>
+      </View>
+    </View>
+  )
+}
+
+function CalendarPage({
+  transactions,
+  recurring,
+  onDeleteExpense,
+}: {
+  transactions: Transaction[]
+  recurring: RecurringExpense[]
+  onDeleteExpense: (id: string) => void
+}) {
+  const now = new Date()
+  const month = now.toLocaleString('pt-BR', { month: 'long', year: 'numeric' })
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+  const weeklyHeader = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
+
+  const expensesByDay = transactions
+    .filter((item) => item.type === 'expense')
+    .reduce<Record<number, Transaction[]>>((acc, item) => {
+      const date = new Date(item.date)
+      if (date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear()) {
+        const day = date.getDate()
+        acc[day] = [...(acc[day] || []), item]
+      }
+      return acc
+    }, {})
+
+  const monthlySet = new Set(recurring.map((item) => item.title))
+  const monthlyExpenses = recurring
+  const occasionalExpenses = transactions.filter((item) => item.type === 'expense' && !monthlySet.has(item.title))
+
+  return (
+    <View>
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Calendário de despesas</Text>
+        <Text style={styles.sectionText}>Veja as despesas do mês e acompanhe as fixas e eventuais separadas.</Text>
+      </View>
+
+      <View style={styles.calendarHeader}>
+        <Text style={styles.calendarMonth}>{month}</Text>
+      </View>
+      <View style={styles.calendarGrid}>
+        {weeklyHeader.map((day) => (
+          <Text key={day} style={styles.calendarWeekday}>{day}</Text>
+        ))}
+        {Array.from({ length: monthStart.getDay() }, (_, index) => (
+          <View key={`blank-${index}`} style={styles.calendarCell} />
+        ))}
+        {Array.from({ length: daysInMonth }, (_, i) => {
+          const day = i + 1
+          const dayExpenses = expensesByDay[day] || []
+          return (
+            <View key={day} style={styles.calendarCell}>
+              <Text style={styles.calendarDay}>{day}</Text>
+              {dayExpenses.slice(0, 2).map((item) => {
+                const tone = getExpenseTone(item.category)
+                return (
+                  <View key={item.id} style={[styles.calendarExpenseBadge, { backgroundColor: tone.background, borderColor: tone.border }]}> 
+                    <View style={styles.calendarExpenseLabel}>
+                      <Text style={[styles.calendarExpense, { color: tone.text }]} numberOfLines={2}>{item.title}</Text>
+                      <Text style={[styles.calendarExpenseValue, { color: tone.text }]}>{formatCurrency(item.amount)}</Text>
+                    </View>
+                    <Pressable style={styles.calendarDeleteButton} onPress={() => onDeleteExpense(item.id)}>
+                      <Text style={styles.calendarDeleteText}>×</Text>
+                    </Pressable>
+                  </View>
+                )
+              })}
+              {dayExpenses.length > 2 && <Text style={styles.calendarMore}>+{dayExpenses.length - 2} mais</Text>}
+            </View>
+          )
+        })}
+      </View>
+
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Despesas mensais</Text>
+      </View>
+      {monthlyExpenses.map((item) => (
+        <ListItem key={item.id} label={item.title} value={formatCurrency(item.amount)} note={item.category} />
+      ))}
+
+      <View style={styles.sectionCard}>
+        <Text style={styles.sectionTitle}>Despesas eventuais</Text>
+      </View>
+      {occasionalExpenses.map((item) => (
+        <ListItem key={item.id} label={item.title} value={formatCurrency(item.amount)} note={item.date} />
+      ))}
+    </View>
+  )
+}
+
+function MetricCard({ label, value, accent, active, onPress }: { label: string; value: string; accent: string; active?: boolean; onPress?: () => void }) {
+  return (
+    <Pressable style={[styles.metricCard, { borderColor: accent }, active && { backgroundColor: '#FFF8E7' }]} onPress={onPress}> 
+      <Text style={[styles.metricLabel, { color: accent }]}>{label}</Text>
+      <Text style={styles.metricValue}>{value}</Text>
+    </Pressable>
+  )
+}
+
+function ListItem({ label, value, note }: { label: string; value: string; note: string }) {
+  return (
+    <View style={styles.listItem}>
+      <View>
+        <Text style={styles.transactionTitle}>{label}</Text>
+        <Text style={styles.transactionCategory}>{note}</Text>
+      </View>
+      <Text style={styles.transactionAmount}>{value}</Text>
+    </View>
+  )
+}
+
+function TransactionCard({ transaction }: { transaction: Transaction }) {
+  const accent = transaction.type === 'income' ? '#3B82F6' : transaction.type === 'expense' ? '#EF4444' : '#10B981'
+  return (
+    <View style={styles.transactionCard}>
+      <View style={[styles.transactionBanner, { backgroundColor: accent }]}> 
+        <Text style={[styles.transactionType, { color: '#FFFFFF' }]}> 
+          {transaction.type === 'income' ? 'Receita' : transaction.type === 'expense' ? 'Despesa' : 'Investimento'}
+        </Text>
+      </View>
+      <View style={styles.transactionContent}>
+        <Text style={styles.transactionTitle}>{transaction.title}</Text>
+        <Text style={styles.transactionCategory}>{transaction.category}</Text>
+      </View>
+      <View style={styles.transactionMeta}>
+        <Text style={styles.transactionAmount}>{formatCurrency(transaction.amount)}</Text>
+        <Text style={styles.transactionDate}>{transaction.date}</Text>
+      </View>
+    </View>
+  )
+}
+
+function TypeButton({ selected, label, onPress, color }: { selected: boolean; label: string; onPress: () => void; color: string }) {
+  return (
+    <Pressable style={[styles.typeButton, selected && { backgroundColor: color, borderColor: color }]} onPress={onPress}>
+      <Text style={[styles.typeButtonText, selected && { color: '#FFFFFF' }]}>{label}</Text>
+    </Pressable>
+  )
+}
+
+function ExpenseTypeButton({ selected, label, onPress }: { selected: boolean; label: string; onPress: () => void }) {
+  return (
+    <Pressable style={[styles.expenseTypeButton, selected ? styles.expenseTypeSelected : styles.expenseTypeUnselected]} onPress={onPress}>
+      <Text style={[styles.expenseTypeText, selected && styles.expenseTypeTextSelected]}>{label}</Text>
+    </Pressable>
+  )
+}
+
+function DateInput({ label, value, onChangeText }: { label: string; value: string; onChangeText: (text: string) => void }) {
+  if (Platform.OS === 'web') {
+    return (
+      <View style={styles.inputGroup}>
+        <Text style={styles.inputLabel}>{label}</Text>
+        <input
+          type="date"
+          value={value}
+          onChange={(event) => onChangeText(event.target.value)}
+          style={{
+            width: '100%',
+            borderWidth: 1,
+            borderColor: '#E9DCC9',
+            borderRadius: 18,
+            paddingHorizontal: 16,
+            paddingVertical: 14,
+            fontSize: 16,
+            backgroundColor: '#FFFFFF',
+            color: '#2D2A24',
+            fontFamily: 'System',
+          }}
+        />
+      </View>
+    )
+  }
+
+  return (
+    <View style={styles.inputGroup}>
+      <Text style={styles.inputLabel}>{label}</Text>
+      <TextInput
+        style={styles.input}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder="YYYY-MM-DD"
+        inputMode="date"
+        placeholderTextColor="#B3A58C"
+      />
+    </View>
+  )
+}
+
+function Input({ label, value, onChangeText, placeholder, keyboardType }: { label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; keyboardType?: 'default' | 'numeric' | 'email-address' | 'phone-pad' }) {
+  return (
+    <View style={styles.inputGroup}>
+      <Text style={styles.inputLabel}>{label}</Text>
+      <TextInput
+        style={styles.input}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        keyboardType={keyboardType}
+        placeholderTextColor="#B3A58C"
+      />
+    </View>
+  )
+}
+
+function TabButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return (
+    <Pressable style={[styles.tabButton, selected && styles.tabSelected]} onPress={onPress}>
+      <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{label}</Text>
+    </Pressable>
+  )
+}
+
+function FlowerDecor() {
+  return (
+    <View style={[styles.decorations, { pointerEvents: 'none' }]}> 
+      <Text style={[styles.flower, styles.flowerTopLeft]}>🌸</Text>
+      <Text style={[styles.flower, styles.flowerTopRight]}>🌼</Text>
+      <Text style={[styles.flower, styles.flowerBottomLeft]}>🌺</Text>
+      <Text style={[styles.flower, styles.flowerBottomRight]}>🌻</Text>
+    </View>
+  )
 }
 
 const styles = StyleSheet.create({
-  container: {
+  page: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#FBF8F3',
+  },
+  heroHeader: {
+    paddingTop: 50,
+    paddingHorizontal: 24,
+    paddingBottom: 18,
+    backgroundColor: '#FFF8E7',
+    borderBottomLeftRadius: 32,
+    borderBottomRightRadius: 32,
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  heroBrand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  heroLogo: {
+    width: 58,
+    height: 58,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D9CFE4',
+    padding: 8,
+  },
+  heroTextWrap: {
+    flex: 1,
+  },
+  heroTitle: {
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#2D2A24',
+    letterSpacing: 0.6,
+  },
+  heroSubtitle: {
+    marginTop: 3,
+    fontSize: 13.5,
+    color: '#8B7355',
+    lineHeight: 19,
+    fontWeight: '700',
+  },
+  menuButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#FFD700',
+  },
+  menuButtonText: {
+    fontSize: 18,
+    color: '#2D2A24',
+    fontWeight: '900',
+  },
+  sidebarOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 20,
+    flexDirection: 'row',
+  },
+  sidebarBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(45, 42, 36, 0.32)',
+  },
+  sidebarPanel: {
+    width: 250,
+    backgroundColor: '#FFFBF0',
+    paddingTop: 54,
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+    borderTopLeftRadius: 28,
+    borderBottomLeftRadius: 28,
+    borderWidth: 1,
+    borderColor: '#F0E5D8',
+  },
+  sidebarTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#2D2A24',
+    marginBottom: 16,
+  },
+  sidebarItem: {
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    marginBottom: 10,
+    backgroundColor: '#FEF9E7',
+  },
+  sidebarItemActive: {
+    backgroundColor: '#FFE680',
+  },
+  sidebarItemText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#6B5B3F',
+  },
+  sidebarItemTextActive: {
+    color: '#2D2A24',
+  },
+  fab: {
+    position: 'absolute',
+    right: 20,
+    bottom: 24,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#FFD700',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#FFC700',
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
+  },
+  fabText: {
+    fontSize: 30,
+    color: '#2D2A24',
+    fontWeight: '700',
+    lineHeight: 30,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginTop: 16,
+  },
+  content: {
+    paddingHorizontal: 20,
+    paddingBottom: 40,
+  },
+  sectionCard: {
+    backgroundColor: '#FFFBF0',
+    borderRadius: 26,
+    padding: 18,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#F0E5D8',
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#2D2A24',
+  },
+  sectionText: {
+    marginTop: 8,
+    color: '#8B7355',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  gridRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 14,
+    marginBottom: 14,
+  },
+  metricCard: {
+    flex: 1,
+    borderWidth: 2,
+    borderRadius: 22,
+    padding: 18,
+    backgroundColor: '#FFFBF0',
+  },
+  monthChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  monthChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#F8F2E6',
+    borderWidth: 1,
+    borderColor: '#E9DCC9',
+  },
+  monthChipSelected: {
+    backgroundColor: '#CBE9C2',
+    borderColor: '#96C887',
+  },
+  monthChipText: {
+    color: '#5F5246',
+    fontWeight: '700',
+  },
+  monthChipTextSelected: {
+    color: '#2F2A24',
+  },
+  detailPanel: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#F1E6D3',
+    padding: 16,
+    marginBottom: 18,
+  },
+  detailListItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F6EBD8',
+  },
+  detailActions: {
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  deletePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#F8DCE9',
+    borderWidth: 1,
+    borderColor: '#D9A8C8',
+  },
+  deletePillText: {
+    color: '#8A5A75',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  emptyState: {
+    marginTop: 10,
+    color: '#7A6E5E',
+    fontSize: 14,
+  },
+  metricLabel: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 8,
+  },
+  metricValue: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#3B342D',
+  },
+  transactionTypeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 16,
+  },
+  transactionTypeRowLarge: {
+    gap: 18,
+  },
+  typeButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 20,
+    backgroundColor: '#FFFDF5',
+    borderWidth: 2,
+    borderColor: '#D8A24A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#8B5A2B',
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  typeButtonText: {
+    color: '#5A452C',
+    fontWeight: '800',
+  },
+  expenseTypeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 20,
+  },
+  expenseTypeButton: {
+    flex: 1,
+    minWidth: 100,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: '#D8A24A',
+    alignItems: 'center',
+    backgroundColor: '#FFF8E6',
+  },
+  expenseTypeSelected: {
+    backgroundColor: '#F4CDE8',
+    borderColor: '#D9A8C8',
+  },
+  expenseTypeUnselected: {
+    backgroundColor: '#FFF8E6',
+  },
+  expenseTypeText: {
+    color: '#5A452C',
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  expenseTypeTextSelected: {
+    color: '#3D3124',
+  },
+  formRow: {
+    gap: 12,
+    marginBottom: 16,
+  },
+  formRowLarge: {
+    flexDirection: 'row',
+  },
+  inputGroup: {
+    flex: 1,
+  },
+  inputLabel: {
+    fontSize: 12,
+    color: '#645548',
+    marginBottom: 6,
+    fontWeight: '700',
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: '#E9DCC9',
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    fontSize: 16,
+    backgroundColor: '#FFFFFF',
+    color: '#2D2A24',
+  },
+  ctaButton: {
+    marginBottom: 24,
+    paddingVertical: 16,
+    borderRadius: 24,
+    backgroundColor: '#F2D86D',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#D8C15B',
+    shadowColor: '#D8C15B',
+    shadowOpacity: 0.24,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+  },
+  ctaText: {
+    color: '#3D3124',
+    fontWeight: '900',
+    fontSize: 16,
+  },
+  transactionCard: {
+    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
+    padding: 18,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#F1E6D3',
+  },
+  transactionBanner: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderBottomLeftRadius: 16,
+    borderTopRightRadius: 22,
+  },
+  transactionType: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  transactionContent: {
+    marginBottom: 14,
+  },
+  transactionTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#3A332C',
+  },
+  transactionCategory: {
+    marginTop: 4,
+    color: '#6C6358',
+    fontSize: 13,
+  },
+  transactionMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  transactionAmount: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#3B342D',
+  },
+  transactionDate: {
+    fontSize: 13,
+    color: '#6E675F',
+  },
+  tabButton: {
+    flex: 1,
+    paddingVertical: 12,
+    marginHorizontal: 4,
+    borderRadius: 20,
+    backgroundColor: '#FFF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#D8A24A',
+  },
+  tabSelected: {
+    backgroundColor: '#D8C7EE',
+    borderColor: '#B7A2D4',
+  },
+  tabText: {
+    color: '#5F5448',
+    fontWeight: '800',
+  },
+  tabTextSelected: {
+    color: '#3D3124',
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 18,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#F1E6D3',
+    marginBottom: 12,
+  },
+  recurringInfo: {
+    flex: 1,
+    marginRight: 12,
+  },
+  addCard: {
+    backgroundColor: '#FFFDF8',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#E8D8F0',
+    padding: 16,
+    marginBottom: 12,
+    gap: 8,
+  },
+  addButton: {
+    backgroundColor: '#F2D86D',
+    borderRadius: 16,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#D8C15B',
+  },
+  addButtonText: {
+    color: '#3D3124',
+    fontWeight: '800',
+  },
+  actionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  editButton: {
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#F4CDE8',
+  },
+  editButtonText: {
+    color: '#8A5A75',
+    fontWeight: '800',
+    fontSize: 12,
+  },
+  deleteButton: {
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#F8DCE9',
+    borderWidth: 1,
+    borderColor: '#D9A8C8',
+  },
+  deleteButtonText: {
+    color: '#8A5A75',
+    fontWeight: '800',
+    fontSize: 12,
+  },
+  editCard: {
+    flex: 1,
+    gap: 8,
+  },
+  editInput: {
+    borderWidth: 1,
+    borderColor: '#E9DCC9',
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#FFFDF8',
+    color: '#2D2A24',
+  },
+  editActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  smallButton: {
+    flex: 1,
+    borderRadius: 16,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  saveButton: {
+    backgroundColor: '#A7D8A0',
+  },
+  saveButtonText: {
+    color: '#3C5A3A',
+    fontWeight: '800',
+  },
+  cancelButton: {
+    backgroundColor: '#F4CDE8',
+  },
+  cancelButtonText: {
+    color: '#8A5A75',
+    fontWeight: '800',
+  },
+  toggleButton: {
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  toggleActive: {
+    backgroundColor: '#CBE9C2',
+  },
+  toggleInactive: {
+    backgroundColor: '#F4CDE8',
+  },
+  toggleText: {
+    fontWeight: '900',
+    color: '#3D3124',
+  },
+  simulationCard: {
+    marginTop: 20,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#F1E6D3',
+  },
+  simulationLabel: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#8B735B',
+    marginBottom: 8,
+  },
+  simulationValue: {
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#2D2A24',
+  },
+  simulationNote: {
+    marginTop: 8,
+    color: '#7A6E5E',
+    fontSize: 13,
+  },
+  listItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    padding: 18,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#F1E6D3',
+    marginBottom: 12,
+  },
+  decorations: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    zIndex: 0,
+  },
+  flower: {
+    position: 'absolute',
+    fontSize: 42,
+    opacity: 0.9,
+  },
+  ladybug: {
+    position: 'absolute',
+    fontSize: 24,
+    opacity: 0.95,
+  },
+  flowerTopLeft: {
+    top: 14,
+    left: 14,
+  },
+  flowerTopRight: {
+    top: 16,
+    right: 18,
+  },
+  flowerBottomLeft: {
+    bottom: 18,
+    left: 10,
+  },
+  flowerBottomRight: {
+    bottom: 20,
+    right: 14,
+  },
+  ladybugTopCenter: {
+    top: 86,
+    right: 72,
+  },
+  ladybugBottomCenter: {
+    bottom: 34,
+    left: 74,
+  },
+  calendarHeader: {
+    marginBottom: 12,
+    padding: 18,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#F1E6D3',
+  },
+  calendarMonth: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#2D2A24',
+  },
+  calendarGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#F1E6D3',
+    padding: 12,
+    marginBottom: 18,
+  },
+  calendarWeekday: {
+    width: '14.28%',
+    textAlign: 'center',
+    fontWeight: '800',
+    color: '#7A6E5E',
+    marginBottom: 8,
+  },
+  calendarCell: {
+    width: '14.28%',
+    minHeight: 80,
+    padding: 8,
+    marginBottom: 8,
+    borderRadius: 18,
+    backgroundColor: '#FEF8ED',
+  },
+  calendarDay: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#2D2A24',
+    marginBottom: 4,
+  },
+  calendarExpenseBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    marginBottom: 4,
+  },
+  calendarExpenseLabel: {
+    flex: 1,
+    marginRight: 4,
+    minWidth: 0,
+  },
+  calendarExpense: {
+    fontSize: 10,
+    fontWeight: '700',
+    lineHeight: 12,
+  },
+  calendarExpenseValue: {
+    fontSize: 9,
+    fontWeight: '700',
+    marginTop: 1,
+    lineHeight: 10,
+  },
+  calendarDeleteButton: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: 'rgba(0,0,0,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+  calendarDeleteText: {
+    fontSize: 12,
+    color: '#4A433B',
+    fontWeight: '900',
+    lineHeight: 12,
+  },
+  calendarMore: {
+    marginTop: 4,
+    fontSize: 10,
+    color: '#6E5F50',
+  },
+})
